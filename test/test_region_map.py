@@ -57,3 +57,32 @@ def test_modern_region_map_wins_legacy_length_collision():
     assert ExportL5x._parse_region_map(bytes(record)) == [
         (4, 1, 2, 3, bytes(record[0x4E:]))
     ]
+
+
+def test_stale_length_needs_unique_distinct_rung_support():
+    import struct
+    start = 78
+    raw = bytearray(start+4*16+12)
+    known = set()
+    for i in range(4):
+        oid=0x90abcdef+i
+        struct.pack_into('<I',raw,start+16*i+12,oid)
+        known.add(oid)
+    assert ExportL5x._find_region_map_alignment(raw,known)==start
+    for i in range(4):
+        oid=0xa0abcdef+i
+        struct.pack_into('<I',raw,start+12+16*i+12,oid)
+        known.add(oid)
+    with pytest.raises(ValueError,match='alignment'):
+        ExportL5x._parse_region_map(raw,known)
+    with pytest.raises(ValueError,match='alignment'):
+        ExportL5x._parse_region_map(raw,set())
+
+
+def test_repeating_one_rung_is_not_independent_alignment_evidence():
+    import struct
+    raw = bytearray(78+16*5)
+    for i in range(5):
+        struct.pack_into('<I',raw,78+i*16+12,0xdeadbeef)
+    with pytest.raises(ValueError,match='alignment'):
+        ExportL5x._parse_region_map(raw,{0xdeadbeef})
