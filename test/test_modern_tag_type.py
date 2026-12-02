@@ -4,7 +4,6 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from acd.l5x.elements import TagBuilder
-from acd.record.attribute_bounds import attribute_layout
 from acd.record.rx import RxGeneric
 from test_rx import _database, _insert
 
@@ -24,9 +23,9 @@ def _modern_alias(cip_type, path, radix):
     raw = bytearray(82)
     struct.pack_into('<H', raw, 10, cip_type)
     struct.pack_into('<H', raw, 46, radix)
-    for key, value in [(1, b'\x05\x00Alias'), (0x65, path)]:
+    for key, value in [(1, b'\x05\x00Alias'), (0x65, path), (0x70, b'')]:
         raw.extend(struct.pack('<II', key, len(value)) + value)
-    struct.pack_into('<II', raw, 74, len(raw) - 74, 2)
+    struct.pack_into('<II', raw, 74, len(raw) - 74, 3)
     return raw
 
 
@@ -37,8 +36,7 @@ def test_final_alias_attribute_uses_target_and_source_radix(cip_type, radix):
         path = '@00000010@.3'.encode('utf-16-le')
         _insert(cursor, 16, 'Target', b'')
         _insert(cursor, 1, 'RowAlias', _modern_alias(cip_type, path, radix))
-        with attribute_layout('complete-counted'):
-            xml = ET.fromstring(TagBuilder(cursor, 1).build().to_xml())
+        xml = ET.fromstring(TagBuilder(cursor, 1).build().to_xml())
         expected = dict(Name='Alias', TagType='Alias', AliasFor='Target.3',
                         ExternalAccess='Read/Write')
         if radix:
@@ -55,7 +53,7 @@ def test_invalid_modern_alias_fails(path):
     db, cursor = _database()
     try:
         _insert(cursor, 1, 'Alias', _modern_alias(0x6c, path, 0))
-        with attribute_layout('complete-counted'), pytest.raises(ValueError):
+        with pytest.raises(ValueError):
             TagBuilder(cursor, 1).build()
     finally:
         db.close()
