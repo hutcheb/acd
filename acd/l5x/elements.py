@@ -2110,6 +2110,12 @@ class TagBuilder(L5xElementBuilder):
         raw_radix = r.main_record.radix
         from acd.l5x.fixed_alias import fixed_alias
         try:
+            from acd.l5x.compact_alias import operand
+            qualified = operand(self._cur, r, raw_rec, self._object_id, results[0][2])
+            if qualified is not None:
+                return Tag(name, name, "Alias", None, radix_enum(raw_radix) if raw_radix else None,
+                           external_access, None, None, r.main_record.data_table_instance,
+                           comment_results, alias_for=qualified)
             recovered = fixed_alias(self._cur, r, raw_rec, self._object_id, results[0][2])
         except ValueError as exc:
             tag = Tag(name, name, "Alias", None, radix_enum(raw_radix) if raw_radix else None,

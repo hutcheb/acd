@@ -117,6 +117,9 @@ class ExportL5x:
         # alias cannot use the largest (or first) record as proof of ownership.
         live_declarations = {}
         conflicting_ids = set()
+        alias_conflicts = set()
+        ancestry_conflicts = set()
+        operand_records = {}
         for record in comps_db.records.record:
             t = CompsRecord.parse(record)
             if t is not None:
@@ -125,8 +128,20 @@ class ExportL5x:
                     prior = live_declarations.setdefault(oid, t)
                     if prior[1:3] != t[1:3] or prior[4:] != t[4:]:
                         conflicting_ids.add(oid)
+                if t[4] != 512:
+                    prior = operand_records.setdefault(oid, t)
+                    # Collection operands use only their class, name and parent;
+                    # repeated collection payloads can differ in bookkeeping.
+                    if prior[1] != t[1]:
+                        ancestry_conflicts.add(oid)
+                    if prior[1:3] != t[1:3] or prior[4] != t[4] or (t[4] != 0 and prior[5] != t[5]):
+                        alias_conflicts.add(oid)
                 if oid not in comps_by_id or len(t[5]) > len(comps_by_id[oid][5]):
                     comps_by_id[oid] = t
+        self._cur.execute("CREATE TEMP TABLE ambiguous_ancestry_ids(object_id INTEGER PRIMARY KEY)")
+        self._cur.executemany("INSERT INTO ambiguous_ancestry_ids VALUES (?)", ((oid,) for oid in ancestry_conflicts))
+        self._cur.execute("CREATE TEMP TABLE ambiguous_operand_ids(object_id INTEGER PRIMARY KEY)")
+        self._cur.executemany("INSERT INTO ambiguous_operand_ids VALUES (?)", ((oid,) for oid in alias_conflicts))
         self._cur.execute("CREATE TEMP TABLE ambiguous_alias_ids(object_id INTEGER PRIMARY KEY)")
         self._cur.executemany("INSERT INTO ambiguous_alias_ids VALUES (?)", ((oid,) for oid in conflicting_ids))
         self._cur.executemany("INSERT INTO comps VALUES (?,?,?,?,?,?)", comps_by_id.values())
