@@ -4,7 +4,7 @@ import struct
 from acd.l5x.fbd_graph import children
 
 
-def sheet_text(cur, routine, sheet, nodes):
+def sheet_text(cur, routine, sheet, nodes, *, issues=None):
     groups = {}
     for oid, kind, rev, raw in children(cur, sheet):
         if kind in (0x83, 0x87):
@@ -27,12 +27,19 @@ def sheet_text(cur, routine, sheet, nodes):
         if version not in (53,54) or scope not in (0x68,0x338) or member_kind != 0x6d:
             raise ValueError('Unsupported FBD text owner')
         label, x, y = struct.unpack_from('<Iii', raw, 20)
+        roles = (7, 8, 9) if version == 53 else (6, 8, 9, 10)
+        placeholders = ','.join('?' for _ in roles)
         rows = cur.execute('SELECT record_string FROM comments WHERE parent=? AND member_ref=? '
-                           'AND record_type=? AND rung_content=0 AND tag_reference=?',
-                           ((owner << 16) | scope, routine_key, 6 if version == 54 else 8, f'MD_{label}')).fetchall()
-        if len(rows) != 1 or not isinstance(rows[0][0], str):
+                           f'AND record_type IN ({placeholders}) AND rung_content=0 AND tag_reference=?',
+                           ((owner << 16) | scope, routine_key, *roles, f'MD_{label}')).fetchall()
+        text = None
+        if len(rows) == 1 and isinstance(rows[0][0], str):
+            text = rows[0][0]
+        elif issues is None:
             raise ValueError('Missing or ambiguous FBD text payload')
-        boxes[oid] = dict(object_id=oid, label=label, x=x, y=y, text=rows[0][0])
+        else:
+            issues.append(f'Missing or ambiguous drawing text for sheet {sheet}, label {label}')
+        boxes[oid] = dict(object_id=oid, label=label, x=x, y=y, text=text)
     links = []
     for _, kind, rev, raw in children(cur, groups[0x87]):
         if (kind,rev,len(raw)) != (0x88,1,32):

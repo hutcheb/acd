@@ -1,4 +1,5 @@
 """Write source-owned graph objects using routine-local Studio XML IDs."""
+import struct
 
 from acd.l5x.elements import _XML_ILLEGAL_RE, _escape_xml_attr
 from acd.l5x.fbd_graph import inspect
@@ -28,24 +29,64 @@ def ordered(items):
     return sorted(items, key=lambda item: item["label"])
 
 
-def fbd_xml(cursor, routine_id, paper):
+def append_notes(content, ids, next_id, boxes, attachments, *, unsigned_y=False):
+    unavailable = set()
+    for box in ordered(boxes):
+        if box["object_id"] in ids:
+            raise ValueError("Duplicate graphical object ID")
+        ids[box["object_id"]] = next_id
+        if box["text"] is None:
+            unavailable.add(box["object_id"])
+            next_id += 1
+            continue
+        text = box["text"].replace("\r\n", "\n").replace("\r", "\n")
+        y = box["y"] & 0xFFFFFFFF if unsigned_y else box["y"]
+        content.append(element("TextBox", dict(ID=next_id, X=box["x"], Y=y),
+                               [element("Text", {}, [cdata(text)])]))
+        next_id += 1
+    for link in sorted(attachments, key=lambda a: (ids[a["source"]], ids[a["destination"]])):
+        if link["source"] in unavailable:
+            continue
+        content.append(element("Attachment", dict(FromID=ids[link["source"]], ToID=ids[link["destination"]])))
+    return next_id
+
+
+def numbering_order(nodes, kind):
+    group = ordered([node for node in nodes if node["kind"] == kind])
+    for node in group:
+        if "operand_error" in node:
+            raise ValueError(node["operand_error"])
+    if kind in ("IRef", "Block") and all(node["operand"].isascii() for node in group):
+        # Stable sorting preserves the source label for equal operands.
+        group.sort(key=lambda node: (node.get("instruction", ""), node["operand"]))
+    return group
+
+
+def fbd_xml(cursor, routine_id, paper, issues):
     sheets = []
     next_id = 0
     for sheet in inspect(cursor, routine_id):
         if "text_error" in sheet:
             raise ValueError(sheet["text_error"])
+        issues.extend(sheet.get("note_issues", ()))
         ids = {}
         content = []
-        for kind in ("IRef", "ORef", "Block"):
-            for node in ordered([n for n in sheet["nodes"] if n["kind"] == kind]):
-                if "operand_error" in node:
-                    raise ValueError(node["operand_error"])
+        for kind in ("IRef", "ORef", "Block", "Function", "AddOnInstruction"):
+            for node in numbering_order(sheet["nodes"], kind):
                 ids[node["object_id"]] = next_id
-                attrs = {"Type": node["instruction"]} if kind == "Block" else {}
-                attrs.update(ID=next_id, X=node["x"], Y=node["y"], Operand=node["operand"])
-                if kind == "Block":
+                attrs = {"Type": node["instruction"]} if kind in ("Block", "Function") else {}
+                if kind == "AddOnInstruction":
+                    attrs["Name"] = node["definition"]
+                attrs.update(ID=next_id, X=node["x"], Y=node["y"])
+                if kind != "Function":
+                    attrs["Operand"] = node["operand"]
+                if kind in ("Block", "AddOnInstruction"):
                     attrs["VisiblePins"] = " ".join(node["visible_pins"])
-                content.append(element(kind, attrs))
+                if 'autotune' in node:
+                    attrs['AutotuneTag'] = node['autotune']
+                body = ([element('Array', dict(Name='StorageArray', Operand=node['storage_array']))]
+                        if 'storage_array' in node else None)
+                content.append(element(kind, attrs, body))
                 next_id += 1
 
         wires = sorted(sheet["wires"], key=lambda w: (
@@ -59,16 +100,8 @@ def fbd_xml(cursor, routine_id, paper):
                 attrs["ToParam"] = wire["to_param"]
             content.append(element("Wire", attrs))
 
-        for box in ordered(sheet["text_boxes"]):
-            if box["object_id"] in ids:
-                raise ValueError("Duplicate graphical object ID")
-            ids[box["object_id"]] = next_id
-            text = box["text"].replace("\r\n", "\n")
-            content.append(element("TextBox", dict(ID=next_id, X=box["x"], Y=box["y"]),
-                                   [element("Text", {}, [cdata(text)])]))
-            next_id += 1
-        for link in sorted(sheet["attachments"], key=lambda a: (ids[a["source"]], ids[a["destination"]])):
-            content.append(element("Attachment", dict(FromID=ids[link["source"]], ToID=ids[link["destination"]])))
+        next_id = append_notes(content, ids, next_id, sheet["text_boxes"], sheet["attachments"],
+                               unsigned_y=True)
         sheets.append(element("Sheet", {"Number": sheet["number"]}, content or None))
     return element("FBDContent", paper, sheets)
 
@@ -84,8 +117,11 @@ def attach_fbd(cursor, controller, properties):
                 continue
             try:
                 paper, missing = routine_paper(cursor, routine._object_id, properties)
-                routine._fbd_content = fbd_xml(cursor, routine._object_id, paper)
+                notes = []
+                routine._fbd_content = fbd_xml(cursor, routine._object_id, paper, notes)
                 reason = 'description visibility, box widths and execution order are incomplete'
+                if notes:
+                    reason += '. ' + '. '.join(notes)
                 if missing:
                     reason += '; unresolved ' + ', '.join(missing)
             except (ValueError, EOFError, struct.error) as exc:
