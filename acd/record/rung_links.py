@@ -1,7 +1,45 @@
 """Read the fixed-width RegnLink rows used for rung comment identities."""
 import struct
+from collections import defaultdict
 
 from loguru import logger
+
+
+_FLAG = bytes.fromhex("000002000001")
+_END = 0xFFFFFFFF
+
+
+def _leading_keys(rows, cursor, owners):
+    """Verify the reported lead-ID-first frame against independent region order."""
+    order = defaultdict(list)
+    for owner, oid, position in cursor.execute(
+        "SELECT rm.parent_id, rm.object_id, rm.unknown FROM region_map rm "
+        "JOIN rungs r ON r.object_id=rm.object_id ORDER BY rm.parent_id, rm.unknown"
+    ):
+        order[owner].append((position, oid))
+
+    grouped = defaultdict(list)
+    for identity, owner, previous, following, _ in struct.iter_unpack("<IIII6s", rows):
+        grouped[owner].append((previous, following, identity & 0xFFFF))
+
+    keys = {}
+    for owner, links in grouped.items():
+        ordered = order.get(owner)
+        if not ordered:
+            continue
+        positions, rungs = zip(*ordered)
+        if (len(set(positions)) != len(positions) or len(set(rungs)) != len(rungs)
+                or owner in rungs or _END in rungs or owner == _END
+                or any(owners.get(oid) != owner for oid in rungs)):
+            continue
+        # One head, all owned neighbours, and the tail. A missing or duplicate
+        # edge cannot supply evidence about the rest of this routine.
+        expected = set(zip((owner,) + rungs, rungs + (_END,)))
+        if len(links) != len(expected) or {(p, n) for p, n, _ in links} != expected:
+            logger.warning("Incomplete or conflicting lead-first RegnLink chain for {}", owner)
+            continue
+        keys.update((p, key) for p, _, key in links if p != owner)
+    return keys
 
 
 def supplement_rung_keys(path, cursor, keys):
@@ -33,9 +71,18 @@ def supplement_rung_keys(path, cursor, keys):
         "JOIN rungs ON rungs.object_id=rm.object_id GROUP BY rm.object_id "
         "HAVING MIN(rm.parent_id)=MAX(rm.parent_id)"
     ))
+    rows = memoryview(raw)[start:end]
+    if count and all(flag == _FLAG for _, flag in struct.iter_unpack("<16s6s", rows)):
+        # A prefix marker in this candidate table leaves framing unresolved.
+        if any(flag == _FLAG for flag, _ in struct.iter_unpack("<6s16s", rows)):
+            logger.warning("Ambiguous RegnLink framing; skipping supplemental rung keys")
+            return
+        for oid, key in _leading_keys(rows, cursor, owners).items():
+            keys.setdefault(oid, key)
+        return
     links = {}
-    for flag, identity, owner, oid, _ in struct.iter_unpack('<6sIIII', memoryview(raw)[start:end]):
-        if flag != b'\x00\x00\x02\x00\x00\x01' or owners.get(oid) != owner or oid in keys:
+    for flag, identity, owner, oid, _ in struct.iter_unpack('<6sIIII', rows):
+        if flag != _FLAG or owners.get(oid) != owner or oid in keys:
             continue
         key = identity & 0xffff
         links[oid] = None if oid in links and links[oid] != key else key
