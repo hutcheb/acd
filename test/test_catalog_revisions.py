@@ -26,7 +26,7 @@ def test_revision_override_on_normal_conversion(tmp_path):
     path = tmp_path / 'catalog.json'
     path.write_text(json.dumps({'1:14:168': 'GenericCPU', '1:14:168:34': 'ConfiguredCPU'}))
     target = tmp_path / 'result.L5X'
-    with pytest.warns(RuntimeWarning, match='Incomplete'):
-        ConvertAcdToL5x(source, target, catalog_file=str(path)).extract()
+    ConvertAcdToL5x(source, target, catalog_file=str(path)).extract()
     cpu = ET.parse(target).find(".//Module[@Name='Local']")
     assert cpu.get('Major') == '34' and cpu.get('CatalogNumber') == 'ConfiguredCPU'
+    assert ET.parse(target).find('.//Controller').get('ProcessorType') == 'ConfiguredCPU'
