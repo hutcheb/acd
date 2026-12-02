@@ -14,6 +14,32 @@ def decode_comm_path(value):
     return text or None
 
 
+def read_controller_record(raw, name):
+    """Attribute boundaries cannot be resynchronized after a short counted value."""
+    try:
+        return RxGeneric.from_bytes(raw)
+    except (ValueError, EOFError, struct.error) as exc:
+        if len(raw) >= 82 and struct.unpack_from("<H", raw, 10)[0] == 0x8E:
+            count, = struct.unpack_from("<I", raw, 78)
+            offset = 82
+            for _ in range(count):
+                if len(raw) - offset < 4:
+                    break
+                key, = struct.unpack_from("<I", raw, offset)
+                if len(raw) - offset < 8:
+                    end = len(raw) + 1
+                else:
+                    size, = struct.unpack_from("<I", raw, offset + 4)
+                    end = offset + 8 + size
+                if end > len(raw):
+                    if key == 0x6A:
+                        raise ValueError(f"Controller {name}: truncated counted CommPath; "
+                                         "subsequent controller fields cannot be located") from exc
+                    break
+                offset = end
+        raise
+
+
 def controller_route(record, raw):
     """Read the counted values and, on modern records, the one bounded tail."""
     values = [bytes(a.value) for a in record.extended_records if a.attribute_id == 0x6A]

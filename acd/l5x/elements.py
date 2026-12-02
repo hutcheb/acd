@@ -2869,7 +2869,8 @@ class ControllerBuilder(L5xElementBuilder):
         if len(results) != 1:
             raise Exception("Does not contain exactly one root controller node")
 
-        r = RxGeneric.from_bytes(results[0][4])
+        from acd.l5x.comm_path import read_controller_record
+        r = read_controller_record(results[0][4], results[0][0])
         self._cur.execute(
             "SELECT tag_reference, record_string FROM comments WHERE parent="
             + str((r.comment_id * 0x10000) + r.cip_type)
