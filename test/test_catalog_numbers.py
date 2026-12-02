@@ -72,7 +72,7 @@ def test_builtin_table_invariants():
     # the table is the documented size. (Note: two distinct triples may share
     # a catalog value -- e.g. firmware variants of the same device -- which is
     # legitimate and NOT flagged here.)
-    assert len(CATALOG_NUMBERS) == 41, "built-in table size changed: %d" % len(CATALOG_NUMBERS)
+    assert len(CATALOG_NUMBERS) == 46, "built-in table size changed: %d" % len(CATALOG_NUMBERS)
     for key, value in CATALOG_NUMBERS.items():
         assert isinstance(key, tuple) and len(key) == 3, "key must be a 3-tuple: %r" % (key,)
         for component in key:
@@ -84,3 +84,13 @@ def test_builtin_table_invariants():
     assert CATALOG_NUMBERS.get((1, 14, 165)) == "1756-L82E", "real L82E identity missing"
     assert CATALOG_NUMBERS.get((1, 14, 164)) == "1756-L81E", "real L81E identity missing"
 
+
+def test_l75_and_point_io_ids_resolve_natively():
+    # Each pair comes from a V37 project: the module's Vendor/ProductType/
+    # ProductCode next to the CatalogNumber Studio 5000 wrote for it in the
+    # L5X export (for the L75, the QuickInfo DeviceIdentity of the project).
+    assert catalog_number_for_identity((1, 14, 96)) == "1756-L75"
+    assert catalog_number_for_identity((1, 12, 196)) == "1734-AENTR/C"
+    assert catalog_number_for_identity((1, 7, 216)) == "1734-IB8/C"
+    assert catalog_number_for_identity((1, 7, 232)) == "1734-OB8/C"
+    assert catalog_number_for_identity((1, 150, 9)) == "PowerFlex 525-EENET"
