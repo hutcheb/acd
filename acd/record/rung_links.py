@@ -6,6 +6,7 @@ from loguru import logger
 
 
 _FLAG = bytes.fromhex("000002000001")
+_ALT_FLAG = bytes.fromhex("000002010001")
 _END = 0xFFFFFFFF
 
 
@@ -42,12 +43,46 @@ def _leading_keys(rows, cursor, owners):
     return keys
 
 
+def _live_rows(raw, start, end, count):
+    rows = memoryview(raw)[start:end]
+    if len(rows) % 22 or count > len(rows) // 22:
+        return None
+    free, = struct.unpack_from('<I', raw, 4)
+    deleted = set()
+    while free:
+        if (not start <= free <= end - 22 or (free - start) % 22
+                or free in deleted or raw[free] != 0xff):
+            return None
+        deleted.add(free)
+        free, = struct.unpack_from('<I', raw, free + 1)
+    if len(rows) // 22 - len(deleted) != count:
+        return None
+    if not deleted:
+        return rows
+    return b''.join(raw[pos:pos + 22] for pos in range(start, end, 22) if pos not in deleted)
+
+
+def _successors(cursor):
+    grouped = defaultdict(list)
+    for owner, position, oid in cursor.execute(
+            'SELECT rm.parent_id, rm.unknown, rm.object_id FROM region_map rm '
+            'JOIN rungs r ON r.object_id=rm.object_id ORDER BY rm.parent_id, rm.unknown'):
+        grouped[owner].append((position, oid))
+    successors = {}
+    for owner, rows in grouped.items():
+        positions, rungs = zip(*rows)
+        if len(set(positions)) == len(rows) and len(set(rungs)) == len(rows):
+            successors.update(((owner, oid), nxt) for oid, nxt in zip(rungs, rungs[1:] + (_END,)))
+    return successors
+
+
 def supplement_rung_keys(path, cursor, keys):
     """Use a scoped link only where the AST supplied no identity for that object."""
     if not path.is_file():
         return
     raw = path.read_bytes()
-    if len(raw) < 52 or raw[40:52] != bytes.fromhex('81000000 1600ffff 12001000'):
+    if len(raw) < 52 or raw[40:52] not in (bytes.fromhex('81000000 1600ffff 12001000'),
+                                              bytes.fromhex('81000000 1600ffff 12401000')):
         logger.warning("Unrecognized RegnLink layout; skipping supplemental rung keys")
         return
     end, pointer = struct.unpack_from('<II', raw, 8)
@@ -62,7 +97,8 @@ def supplement_rung_keys(path, cursor, keys):
         return
     size = struct.unpack_from('<I', raw, region + 2)[0]
     start = region + size
-    if size < 18 or start + count * 22 != end:
+    rows = _live_rows(raw, start, end, count) if size >= 18 and start <= end else None
+    if rows is None:
         logger.warning("Invalid RegnLink record extent")
         return
 
@@ -71,19 +107,24 @@ def supplement_rung_keys(path, cursor, keys):
         "JOIN rungs ON rungs.object_id=rm.object_id GROUP BY rm.object_id "
         "HAVING MIN(rm.parent_id)=MAX(rm.parent_id)"
     ))
-    rows = memoryview(raw)[start:end]
     if count and all(flag == _FLAG for _, flag in struct.iter_unpack("<16s6s", rows)):
         # A prefix marker in this candidate table leaves framing unresolved.
-        if any(flag == _FLAG for flag, _ in struct.iter_unpack("<6s16s", rows)):
+        if any(flag in (_FLAG, _ALT_FLAG) for flag, _ in struct.iter_unpack("<6s16s", rows)):
             logger.warning("Ambiguous RegnLink framing; skipping supplemental rung keys")
             return
         for oid, key in _leading_keys(rows, cursor, owners).items():
             keys.setdefault(oid, key)
         return
     links = {}
-    for flag, identity, owner, oid, _ in struct.iter_unpack('<6sIIII', rows):
-        if flag != _FLAG or owners.get(oid) != owner or oid in keys:
+    successors = None
+    for flag, identity, owner, oid, following in struct.iter_unpack('<6sIIII', rows):
+        if flag not in (_FLAG, _ALT_FLAG) or owners.get(oid) != owner or oid in keys:
             continue
+        if flag == _ALT_FLAG:
+            if successors is None:
+                successors = _successors(cursor)
+            if successors.get((owner, oid)) != following:
+                continue
         key = identity & 0xffff
         links[oid] = None if oid in links and links[oid] != key else key
     keys.update(links)
