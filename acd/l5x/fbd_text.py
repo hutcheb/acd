@@ -4,7 +4,7 @@ import struct
 from acd.l5x.fbd_graph import children
 
 
-def sheet_text(cur, routine, sheet, nodes, *, issues=None):
+def sheet_text(cur, routine, sheet, nodes, *, issues=None, retain_box_geometry=False):
     groups = {}
     for oid, kind, rev, raw in children(cur, sheet):
         if kind in (0x83, 0x87):
@@ -40,6 +40,14 @@ def sheet_text(cur, routine, sheet, nodes, *, issues=None):
         else:
             issues.append(f'Missing or ambiguous drawing text for sheet {sheet}, label {label}')
         boxes[oid] = dict(object_id=oid, label=label, x=x, y=y, text=text)
+        if retain_box_geometry and not rows:
+            # A live box owns its coordinates even when the text property is absent.
+            # A row with an unsupported selector must remain unresolved.
+            other = cur.execute(
+                'SELECT 1 FROM comments WHERE parent=? AND member_ref=? AND tag_reference=? LIMIT 1',
+                ((owner << 16) | scope, routine_key, f'MD_{label}')).fetchone()
+            if other is None:
+                boxes[oid]['geometry_only'] = True
     links = []
     for _, kind, rev, raw in children(cur, groups[0x87]):
         if (kind,rev,len(raw)) != (0x88,1,32):

@@ -35,14 +35,15 @@ def append_notes(content, ids, next_id, boxes, attachments, *, unsigned_y=False)
         if box["object_id"] in ids:
             raise ValueError("Duplicate graphical object ID")
         ids[box["object_id"]] = next_id
-        if box["text"] is None:
-            unavailable.add(box["object_id"])
-            next_id += 1
-            continue
-        text = box["text"].replace("\r\n", "\n").replace("\r", "\n")
         y = box["y"] & 0xFFFFFFFF if unsigned_y else box["y"]
-        content.append(element("TextBox", dict(ID=next_id, X=box["x"], Y=y),
-                               [element("Text", {}, [cdata(text)])]))
+        attrs = dict(ID=next_id, X=box["x"], Y=y)
+        if box["text"] is not None:
+            text = box["text"].replace("\r\n", "\n").replace("\r", "\n")
+            content.append(element("TextBox", attrs, [element("Text", {}, [cdata(text)])]))
+        elif box.get("geometry_only"):
+            content.append(element("TextBox", attrs))
+        else:
+            unavailable.add(box["object_id"])
         next_id += 1
     for link in sorted(attachments, key=lambda a: (ids[a["source"]], ids[a["destination"]])):
         if link["source"] in unavailable:
