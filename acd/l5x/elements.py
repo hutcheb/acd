@@ -1074,7 +1074,7 @@ class Controller(L5xElement):
             "<Description></Description>",
             f'<RedundancyInfo Enabled="{redundancy_enabled_str}" KeepTestEditsOnSwitchOver="false"/>',
             '<Security Code="0" ChangesToDetect="16#ffff_ffff_ffff_ffff"/>',
-            '<SafetyInfo/>',
+            getattr(self, '_safety_map_xml', '<SafetyInfo/>'),
             self._section_xml("data_types", "DataTypes"),
             self._section_xml("modules", "Modules"),
             self._section_xml("aois", "AddOnInstructionDefinitions"),  # AFTER Modules

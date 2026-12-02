@@ -182,6 +182,11 @@ class ExportL5x:
             self._controller = ControllerBuilder(
                 self._cur, _catalog_table=self._catalog_table
             ).build()
+            from acd.l5x.safety_map import materialize
+            materialize(self._controller, self._cur)
+            if self._controller._safety_map_issues:
+                import warnings
+                warnings.warn('; '.join(self._controller._safety_map_issues), RuntimeWarning)
         return self._controller
 
     def st_decoder(self) -> "STDecoder": # noqa
