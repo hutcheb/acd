@@ -2439,15 +2439,7 @@ class RoutineBuilder(L5xElementBuilder):
             routine_type = "RLL"
 
         routine = Routine(name, name, routine_type, rungs, rung_ids, rung_comments)
-        if routine_type == "FBD":
-            import warnings
-            from acd.l5x.graphic_export import fbd_xml
-            try:
-                routine._fbd_content = fbd_xml(self._cur, self._object_id)
-                reason = "sheet layout, description display and execution-order settings are incomplete"
-            except (ValueError, EOFError, struct.error) as exc:
-                reason = str(exc)
-            warnings.warn(f"FBD routine {name} (object {self._object_id}): {reason}", RuntimeWarning)
+        routine._object_id = self._object_id
         return routine
 
 

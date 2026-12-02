@@ -28,7 +28,7 @@ def ordered(items):
     return sorted(items, key=lambda item: item["label"])
 
 
-def fbd_xml(cursor, routine_id):
+def fbd_xml(cursor, routine_id, paper):
     sheets = []
     next_id = 0
     for sheet in inspect(cursor, routine_id):
@@ -70,4 +70,24 @@ def fbd_xml(cursor, routine_id):
         for link in sorted(sheet["attachments"], key=lambda a: (ids[a["source"]], ids[a["destination"]])):
             content.append(element("Attachment", dict(FromID=ids[link["source"]], ToID=ids[link["destination"]])))
         sheets.append(element("Sheet", {"Number": sheet["number"]}, content or None))
-    return element("FBDContent", {}, sheets)
+    return element("FBDContent", paper, sheets)
+
+
+def attach_fbd(cursor, controller, properties):
+    import struct
+    import warnings
+    from acd.l5x.graph_paper import routine_paper
+
+    for owner in [*controller.programs, *controller.aois]:
+        for routine in owner.routines:
+            if routine.type != 'FBD':
+                continue
+            try:
+                paper, missing = routine_paper(cursor, routine._object_id, properties)
+                routine._fbd_content = fbd_xml(cursor, routine._object_id, paper)
+                reason = 'description visibility, box widths and execution order are incomplete'
+                if missing:
+                    reason += '; unresolved ' + ', '.join(missing)
+            except (ValueError, EOFError, struct.error) as exc:
+                reason = str(exc)
+            warnings.warn(f'FBD routine {routine.name} in {owner.name}: {reason}', RuntimeWarning)

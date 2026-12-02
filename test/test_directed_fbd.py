@@ -12,6 +12,8 @@ def test_bundled_sheet_order_and_directed_wire_endpoints(tmp_path):
     with pytest.warns(RuntimeWarning, match='FBD routine FBDRoutine'):
         ConvertAcdToL5x(fixture, preview).extract()
     path = ".//Program[@Name='MainProgram']/Routines/Routine[@Name='FBDRoutine']/FBDContent/Sheet"
+    chart = path.removesuffix('/Sheet')
+    assert ET.parse(preview).find(chart).attrib == ET.parse(fixture.with_suffix('.L5X')).find(chart).attrib
     expected = ET.parse(fixture.with_suffix('.L5X')).findall(path)
     actual = ET.parse(preview).findall(path)
     assert len(actual) == len(expected) > 0
