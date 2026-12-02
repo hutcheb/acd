@@ -85,6 +85,19 @@ class CommentsRecord:
                     0,              # rung_content
                     0,              # member_ref
                 )
+            if r.header.record_type in (6, 8):
+                body = bytes(r.body)
+                key = re.match(rb'(?:M\x00D\x00_\x00)(?:[0-9]\x00)+\x00\x00', body[16:])
+                if key is None:
+                    return None
+                payload = body[16 + key.end():].lstrip(b'\x00')
+                raw_text, terminator, rest = payload.partition(b'\x00')
+                if payload and (not terminator or rest.strip(b'\x00')):
+                    return None
+                return (r.header.seq_number, r.header.sub_record_length,
+                        struct.unpack_from('<I', body, 8)[0], raw_text.decode('utf-8'),
+                        r.header.record_type, r.header.parent, key[0][:-2].decode('utf-16-le'),
+                        0, struct.unpack_from('<H', body, 2)[0])
             if r.header.record_type in (0x03, 0x04, 0x0D, 0x0E):
                 tag_ref = r.body.tag_reference.value
             else:

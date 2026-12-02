@@ -23,4 +23,3 @@ def test_bundled_sheet_order_and_directed_wire_endpoints(tmp_path):
             assert node.attrib == {k: v for k, v in reference.attrib.items() if k not in ('HideDesc', 'Width')}
             if node.tag == 'TextBox':
                 assert node.findtext('Text') == reference.findtext('Text')
-
