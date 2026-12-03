@@ -905,7 +905,7 @@ class Routine(L5xElement):
     _rung_comments: Dict[int, str] = field(default_factory=dict)
 
     def to_xml(self) -> str:
-        rll_content = ""
+        rll_content = getattr(self, "_fbd_content", "")
         if self.type == "RLL" and self.rungs:
             rung_xmls = []
             for i, rung_text in enumerate(self.rungs):
@@ -2438,7 +2438,9 @@ class RoutineBuilder(L5xElementBuilder):
         if routine_type == "TypeLess" and rungs:
             routine_type = "RLL"
 
-        return Routine(name, name, routine_type, rungs, rung_ids, rung_comments)
+        routine = Routine(name, name, routine_type, rungs, rung_ids, rung_comments)
+        routine._object_id = self._object_id
+        return routine
 
 
 def _parse_fffeff(data: bytes, offset: int):
