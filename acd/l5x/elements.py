@@ -1992,7 +1992,7 @@ class TagBuilder(L5xElementBuilder):
                 results[0][0], results[0][0], "Base", "", None, external_access, constant, None, 0, []
             )
 
-        if r.cip_type != 0x6B and r.cip_type != 0x68:
+        if r.cip_type not in (0x6B, 0x68, 0x6C):
             return Tag(
                 results[0][0], results[0][0], "Base", "", None, external_access, constant, None, 0, []
             )
@@ -2101,6 +2101,41 @@ class TagBuilder(L5xElementBuilder):
                 consume_info=consume_info,
             )
 
+        name = results[0][0]
+        if 0x01 in extended_records:
+            metadata = extended_records[0x01]
+            name_length = struct.unpack_from("<H", metadata)[0]
+            name = metadata[2 : 2 + name_length].decode("utf-8", errors="replace")
+
+        raw_radix = r.main_record.radix
+        from acd.l5x.fixed_alias import fixed_alias
+        try:
+            from acd.l5x.compact_alias import operand
+            qualified = operand(self._cur, r, raw_rec, self._object_id, results[0][2])
+            if qualified is not None:
+                return Tag(name, name, "Alias", None, radix_enum(raw_radix) if raw_radix else None,
+                           external_access, None, None, r.main_record.data_table_instance,
+                           comment_results, alias_for=qualified)
+            recovered = fixed_alias(self._cur, r, raw_rec, self._object_id, results[0][2])
+        except ValueError as exc:
+            tag = Tag(name, name, "Alias", None, radix_enum(raw_radix) if raw_radix else None,
+                      external_access, None, None, r.main_record.data_table_instance, comment_results)
+            import warnings
+            warnings.warn(f"Unresolved alias {name} (object {self._object_id}, collection {results[0][2]}): {exc}", RuntimeWarning)
+            tag._alias_issue = str(exc)
+            return tag
+        if recovered is not None:
+            extended_records[0x65] = recovered
+        if 0x65 in extended_records:
+            target = self._legacy_alias_for(extended_records[0x65])
+            if not target or "\x00" in target:
+                raise ValueError("Invalid modern alias path")
+            return Tag(
+                name, name, "Alias", None, radix_enum(raw_radix) if raw_radix else None,
+                external_access, None, None, r.main_record.data_table_instance,
+                comment_results, alias_for=target,
+            )
+
         if r.main_record.data_type == 0xFFFFFFFF:
             data_type = ""
         else:
@@ -2111,30 +2146,7 @@ class TagBuilder(L5xElementBuilder):
             data_type_results = self._cur.fetchall()
             data_type = data_type_results[0][0] if data_type_results else ""
 
-        if 0x01 not in extended_records:
-            # Name comes from comp_name in the database; radix from main_record
-            raw_radix = r.main_record.radix
-            radix = radix_enum(raw_radix)
-            dim_parts = []
-            if r.main_record.dimension_1 != 0:
-                dim_parts.append(str(r.main_record.dimension_1))
-            if r.main_record.dimension_2 != 0:
-                dim_parts.append(str(r.main_record.dimension_2))
-            if r.main_record.dimension_3 != 0:
-                dim_parts.append(str(r.main_record.dimension_3))
-            dimensions = ",".join(dim_parts) if dim_parts else None
-            return Tag(
-                results[0][0], results[0][0], "Base", data_type, radix,
-                external_access, constant, dimensions, r.main_record.data_table_instance,
-                comment_results,
-            )
-
-        name_length = struct.unpack("<H", extended_records[0x01][0:2])[0]
-        name = bytes(extended_records[0x01][2 : name_length + 2]).decode("utf-8", errors="replace")
-
-        raw_radix = r.main_record.radix
         radix = radix_enum(raw_radix)
-
         dim_parts = []
         if r.main_record.dimension_1 != 0:
             dim_parts.append(str(r.main_record.dimension_1))
