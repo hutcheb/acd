@@ -535,6 +535,7 @@ class ConsumeInfo(L5xElement):
     remote_instance: str
     rpi: str
     unicast: str
+    max_observed_network_delay: Union[str, None] = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -793,6 +794,12 @@ class Module(L5xElement):
                 f'{connections_xml}'
                 f'</Communications>'
             )
+
+        modern = getattr(self, '_source_connection_xml', '')
+        if modern:
+            method = (f' CommMethod="{_escape_xml_attr(self._comm_method)}"'
+                      if self._comm_method is not None else '')
+            comm_xml = f'<Communications{method}><Connections>{modern}</Connections></Communications>'
 
         # <ExtendedProperties> section — only emitted when public data is known.
         ext_xml = ""
@@ -1565,6 +1572,11 @@ class ModuleBuilder(L5xElementBuilder):
         return None
 
     def build(self) -> Module:
+        item = self._build_module()
+        item._source_oid = self._object_id
+        return item
+
+    def _build_module(self) -> Module:
         self._cur.execute(
             "SELECT comp_name, object_id, record FROM comps WHERE object_id=" + str(self._object_id)
         )
@@ -1968,6 +1980,11 @@ class TagBuilder(L5xElementBuilder):
         return resolved
 
     def build(self) -> Tag:
+        item = self._build_tag()
+        item._source_oid = self._object_id
+        return item
+
+    def _build_tag(self) -> Tag:
         self._cur.execute(
             "SELECT comp_name, object_id, parent_id, record FROM comps WHERE object_id="
             + str(self._object_id)
@@ -3006,6 +3023,7 @@ class ControllerBuilder(L5xElementBuilder):
         )
         results = self._cur.fetchall()
         tags: List[Tag] = []
+        internal_tags = []
         # Tags that parse are exported; a tag this builder cannot faithfully
         # reconstruct (an unexpected descriptor layout for this firmware, a
         # dangling reference) is recorded and skipped rather than aborting the
@@ -3041,6 +3059,8 @@ class ControllerBuilder(L5xElementBuilder):
                 and not tag.name.startswith("__")
             ):
                 tags.append(tag)
+            elif tag._l5x_exclude:
+                internal_tags.append(tag)
 
         # Get the Program Collection and get the programs
         self._cur.execute(
@@ -3240,6 +3260,9 @@ class ControllerBuilder(L5xElementBuilder):
         # Diagnostics: controller-scoped tags that could not be faithfully
         # reconstructed (see the tag loop above). Empty when everything parsed.
         controller._skipped_tags = skipped_tags
+        controller._internal_tags = internal_tags
+        from acd.l5x.linked_tags import attach_connections
+        attach_connections(self._cur, controller, self._object_id)
         return controller
 
 
