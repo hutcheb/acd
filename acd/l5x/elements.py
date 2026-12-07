@@ -719,7 +719,7 @@ class Module(L5xElement):
     major_fault: str
     # Private fields (not serialised as XML attributes)
     _ekey_state: str = field(default="CompatibleModule")
-    _slot: int = field(default=0)
+    _slot: int = field(default=0xFFFFFFFF)
     _ip_address: str = field(default="")
     _backplane_slot: Union[int, None] = field(default=None)
     _chassis_size: Union[int, None] = field(default=None)
@@ -2887,7 +2887,8 @@ class ControllerBuilder(L5xElementBuilder):
         if len(results) != 1:
             raise Exception("Does not contain exactly one root controller node")
 
-        r = RxGeneric.from_bytes(results[0][4])
+        from acd.l5x.comm_path import read_controller_record
+        r = read_controller_record(results[0][4], results[0][0])
         self._cur.execute(
             "SELECT tag_reference, record_string FROM comments WHERE parent="
             + str((r.comment_id * 0x10000) + r.cip_type)
@@ -2910,35 +2911,16 @@ class ControllerBuilder(L5xElementBuilder):
         sfc_restart_position = _decode_utf16(0x70)
         sfc_last_scan = _decode_utf16(0x71)
 
-        # CommPath prefix (key 0x06A): may be in kaitai extended_records (usually empty),
-        # or in the LastAttributeRecord appended after the counted records (value length
-        # is stored as len_value where actual data = len_value - 4 bytes, UTF-16-LE).
-        _comm_path_prefix: Union[str, None] = None
-        if 0x06A in extended_records:
-            _cp_raw = extended_records[0x06A]
-            _cp_str = _cp_raw.decode("utf-16-le", errors="replace").rstrip("\x00")
-            if _cp_str:
-                _comm_path_prefix = _cp_str
-        else:
-            # LastAttributeRecord tail: located after the (count_record - 1) parsed records.
-            # Header layout: parent_id(4) + unique_tag_id(4) + record_format_version(2) +
-            #   cip_type(2) + comment_id(2) = 14 bytes, then main_record(60), then
-            #   len_record(4) + count_record(4) = 82 bytes total before first AttributeRecord.
-            _raw_record = bytes(results[0][4])
-            _rec_offset = 82
-            for _er in r.extended_records:
-                _rec_offset += 4 + 4 + len(bytes(_er.value))
-            _tail = _raw_record[_rec_offset:]
-            if len(_tail) >= 8:
-                _last_attr_id = struct.unpack_from("<I", _tail, 0)[0]
-                _last_len_value = struct.unpack_from("<I", _tail, 4)[0]
-                if _last_attr_id == 0x06A and _last_len_value >= 4:
-                    _actual_len = _last_len_value - 4
-                    if len(_tail) >= 8 + _actual_len and _actual_len > 0:
-                        _cp_val = _tail[8: 8 + _actual_len]
-                        _cp_str = _cp_val.decode("utf-16-le", errors="replace").rstrip("\x00")
-                        if _cp_str:
-                            _comm_path_prefix = _cp_str
+        from acd.l5x.comm_path import controller_route, finish_controller_route
+        route_problems = []
+        try:
+            prefix = controller_route(r, bytes(results[0][4]))
+            comm_path = finish_controller_route(prefix, self._cur, results[0][1])
+        except ValueError as exc:
+            comm_path = None
+            reason = f"CommPath: {exc}"
+            route_problems.append(reason)
+            log.warning("Controller {}: {}", results[0][0], reason)
 
         if 0x75 in extended_records:
             sn_raw = hex(struct.unpack("<I", extended_records[0x75])[0])[2:].zfill(8)
@@ -3219,16 +3201,6 @@ class ControllerBuilder(L5xElementBuilder):
             major_rev = "0"
             minor_rev = "0"
 
-        # CommPath: combine the stored path prefix (ends with "\") with the controller
-        # module's backplane slot number (e.g. "EthernetModule\192.168.1.10\Backplane\4").
-        comm_path: Union[str, None] = None
-        if _comm_path_prefix is not None:
-            _ctrl_slot = next(
-                (m._slot for m in modules if m.major_fault == "true"), None
-            )
-            if _ctrl_slot is not None:
-                comm_path = _comm_path_prefix + str(_ctrl_slot)
-
         controller = Controller(
             controller_name,
             "Target",
@@ -3264,6 +3236,7 @@ class ControllerBuilder(L5xElementBuilder):
         # Diagnostics: controller-scoped tags that could not be faithfully
         # reconstructed (see the tag loop above). Empty when everything parsed.
         controller._skipped_tags = skipped_tags
+        controller._comm_path_problems = route_problems
         return controller
 
 
