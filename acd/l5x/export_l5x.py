@@ -206,14 +206,11 @@ class ExportL5x:
 
     @property
     def controller(self):
-        if self._controller is None:
-            self._controller = ControllerBuilder(
-                self._cur, _catalog_table=self._catalog_table, _notes=self._notes
-            ).build()
+        if self._controller is None:            
             try:
                 self._controller = ControllerBuilder(
-                    self._cur, _catalog_table=self._catalog_table
-                ).build()
+                    self._cur, _catalog_table=self._catalog_table, _notes=self._notes
+                    ).build()
             except BaseException:
                 self._close_db()
                 raise
