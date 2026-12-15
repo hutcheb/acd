@@ -906,8 +906,26 @@ class Routine(L5xElement):
     rungs: List[str]
     _rung_ids: List[int] = field(default_factory=list)
     _rung_comments: Dict[int, str] = field(default_factory=dict)
+    # Structured Text source lines, attached after build by
+    # ExportL5x._attach_st_source(). Empty for non-ST routines and for ST
+    # routines whose source could not be decoded.
+    st_lines: List[str] = field(default_factory=list)
+    # Comps object_id of this routine; the key the ST decoder decodes by.
+    _object_id: int = field(default=0)
 
     def to_xml(self) -> str:
+        if self.type == "ST" and self.st_lines:
+            line_xmls = []
+            for i, line in enumerate(self.st_lines):
+                # A literal "]]>" in source would close the CDATA section
+                # early; split it across two sections the way XML requires.
+                text = (line or "").replace("]]>", "]]]]><![CDATA[>")
+                line_xmls.append(f'<Line Number="{i}"><![CDATA[{text}]]></Line>')
+            st_content = f'<STContent>{"".join(line_xmls)}</STContent>'
+            return (
+                f'<Routine Name="{_escape_xml_attr(self.name)}" '
+                f'Type="{self.type}">{st_content}</Routine>'
+            )
         rll_content = ""
         if self.type == "RLL" and self.rungs:
             rung_xmls = []
@@ -2381,7 +2399,9 @@ class RoutineBuilder(L5xElementBuilder):
         try:
             r = RxGeneric.from_bytes(results[0][3])
         except Exception as e:
-            return Routine(results[0][0], results[0][0], "", [])
+            return Routine(
+                results[0][0], results[0][0], "", [], _object_id=self._object_id
+            )
 
         record = results[0][3]
         name = results[0][0]
@@ -2456,7 +2476,15 @@ class RoutineBuilder(L5xElementBuilder):
                 name,
             )
 
-        return Routine(name, name, routine_type, rungs, rung_ids, rung_comments)
+        return Routine(
+            name,
+            name,
+            routine_type,
+            rungs,
+            rung_ids,
+            rung_comments,
+            _object_id=self._object_id,
+        )
 
 
 def _parse_fffeff(data: bytes, offset: int):
