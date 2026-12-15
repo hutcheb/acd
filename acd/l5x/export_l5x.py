@@ -236,6 +236,55 @@ class ExportL5x:
         from acd.l5x.st_decoder import STDecoder  # local import avoids circular refs
         return STDecoder(self)
 
+    def _attach_st_source(self, controller) -> None:
+        """Attach decoded Structured Text source to ST routines.
+
+        The object tree builders only read ladder rungs, so ST routines
+        arrive here as named shells. The ST decoder recovers their source
+        from Nameless.Dat; this pass walks every program and AOI routine
+        and attaches the lines by comps object_id. A routine whose type
+        byte could not be read but which decodes as ST is reclassified,
+        mirroring the TypeLess-with-rungs rule in RoutineBuilder. An ST
+        routine that decodes to nothing is recorded as a conversion note
+        instead of silently exporting empty.
+        """
+        routines = [r for p in controller.programs for r in p.routines]
+        routines += [r for a in controller.aois for r in a.routines]
+        candidates = [
+            r for r in routines if r.type in ("ST", "", "TypeLess") and r._object_id
+        ]
+        if not candidates:
+            return
+        decoder = self.st_decoder()
+        for routine in candidates:
+            lines = decoder.decode(routine._object_id)
+            if lines:
+                routine.st_lines = lines
+                if routine.type in ("", "TypeLess"):
+                    routine.type = "ST"
+                    self._notes.warn_grouped(
+                        "Routines with no readable type but with Structured "
+                        "Text source, exported as ST",
+                        routine.name,
+                    )
+            elif routine.type == "ST":
+                self._notes.warn_grouped(
+                    "Structured Text routines whose source could not be "
+                    "decoded, exported empty",
+                    routine.name,
+                )
+            elif routine.type in ("", "TypeLess") and not routine.rungs:
+                # No readable type, no rungs, no decodable ST. Source-
+                # protected routines present exactly this way: their
+                # records use a different layout and their content is
+                # locked. Name them instead of exporting silent shells.
+                self._notes.warn_grouped(
+                    "Routines with no readable type and no decodable "
+                    "content, exported empty (source-protected routines "
+                    "look like this)",
+                    routine.name,
+                )
+
     @property
     def project(self):
         if self._project is None:
@@ -247,6 +296,7 @@ class ExportL5x:
                 self._close_db()
                 raise
             self._project.controller = self.controller
+            self._attach_st_source(self._project.controller)
             self._project.conversion_notes = self._notes.current()
             self._project._raw_files = self._raw_files
             self._project._file_order = self._file_order
