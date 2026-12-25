@@ -495,3 +495,35 @@ def test_legacy_rx_last_attribute_short_header():
         (0x6E, b"\x01" * 12),
         (0x6A, b""),
     ]
+
+
+def _modern_task_record(attributes):
+    """A task record: attribute count at 0x4E, (id, length, value)
+    entries from 0x52; the last attribute declares 4 bytes more than it holds."""
+    raw = bytearray(0x52)
+    struct.pack_into("<I", raw, 0x4E, len(attributes))
+    for attribute_id, value in attributes:
+        raw.extend(struct.pack("<II", attribute_id, len(value)) + value)
+    return bytes(raw[:-4])
+
+
+@pytest.mark.parametrize("attr01_first", [True, False])
+def test_modern_task_settings_are_read_where_attribute_01_is(attr01_first):
+    config = bytearray(0x1100)
+    struct.pack_into("<H", config, 0, 1)                 # one scheduled program
+    struct.pack_into("<I", config, 2, 0x1234)            # its schedule id
+    struct.pack_into("<I", config, 0x1012, 20000)        # rate, us
+    struct.pack_into("<H", config, 0x109C, 2)            # PERIODIC
+    struct.pack_into("<H", config, 0x109E, 7)            # priority
+    struct.pack_into("<I", config, 0x10B0, 300000)       # watchdog, us
+    other = (0x6C, b"\x05" * 24)
+    attributes = [(0x01, bytes(config)), other] if attr01_first else [other, (0x01, bytes(config))]
+    database, cursor = _database()
+    try:
+        _insert(cursor, 100, "Periodic20", _modern_task_record(attributes))
+        task = TaskBuilder(cursor, 100).build({0x1234: "MainProgram"})
+
+        assert (task.type, task.rate, task.priority, task.watchdog) == ("PERIODIC", "20", "7", "300")
+        assert [program.name for program in task.scheduled_programs] == ["MainProgram"]
+    finally:
+        database.close()
