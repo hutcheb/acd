@@ -2780,6 +2780,24 @@ class ProgramBuilder(L5xElementBuilder):
 _TASK_TYPE_MAP = {1: "EVENT", 2: "PERIODIC", 4: "CONTINUOUS"}
 
 
+def _task_attr01_start(record: bytes):
+    """Where ext[0x01]'s value starts in a task record: attribute count
+    at 0x4E, then (id u32, length u32, value) entries from 0x52. None if the
+    entries don't lead to an ext[0x01]."""
+    if len(record) < 0x52:
+        return None
+    count = struct.unpack_from("<I", record, 0x4E)[0]
+    offset = 0x52
+    for _ in range(min(count, 256)):
+        if offset + 8 > len(record):
+            return None
+        attribute_id, length = struct.unpack_from("<II", record, offset)
+        if attribute_id == 0x01:
+            return offset + 8
+        offset += 8 + length
+    return None
+
+
 def _program_schedule_id(record: bytes) -> int:
     parsed = RxGeneric.from_bytes(record)
     if isinstance(parsed, LegacyRxGeneric):
@@ -2808,14 +2826,18 @@ class TaskBuilder(L5xElementBuilder):
 
         # All task config fields live within ext[0x01], accessed via absolute BLOB offsets.
         # These offsets were reverse-engineered from CIPDemo_RevEng.ACD.
-        if len(record) > 0x112E:
+        # They assume ext[0x01] is the first attribute, with its value at 0x5A. In
+        # some projects other attributes come first, so the offsets are applied
+        # relative to where ext[0x01]'s value actually starts.
+        start = (_task_attr01_start(record) or 0x5A) if len(record) > 0x112E else None
+        if start is not None and len(record) > start + 0x10D4:
             task_data = record
-            rate_offset = 0x106C
-            type_offset = 0x10F6
-            priority_offset = 0x10F8
-            watchdog_offset = 0x110A
-            disable_update = record[0x112E]
-            program_offset = 0x5A
+            rate_offset = start + 0x1012
+            type_offset = start + 0x109C
+            priority_offset = start + 0x109E
+            watchdog_offset = start + 0x10B0
+            disable_update = record[start + 0x10D4]
+            program_offset = start
         else:
             parsed = RxGeneric.from_bytes(record)
             attributes = {
